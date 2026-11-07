@@ -4,7 +4,7 @@ Android uygulaması GetirFinans XAG fiyatlarını izler ve fiyat **hızına** da
 
 ## Nasıl çalışır
 - **1 TL bildirimi:** Son bildirimden bu yana fiyat 1 TL artar/azalırsa bildirim gelir (son 15 dk hızı + başlangıçtan K/Z ile).
-- **Fiyat geçmişi:** `gumus_ticks.csv` içinde son 48 saat tutulur (gün değişince silinmez). Günlük TXT, gün değişince tarihli arşive taşınır (14 gün).
+- **Fiyat geçmişi:** Her fiyat `gumus_ticks.csv` dosyasına eklenir ve **hiç silinmez**. Ekrandaki tablo son 1000 kaydı gösterir, yeni satır en alta eklenir. Günlük TXT gün değişince tarihli arşive taşınır, arşivler silinmez.
 - **Algoritma** (`TradingAlgorithm.java`): 10/30/60 dk eğimlerin (TL/saat) aynı yönde olmasını ister. Alış-satış farkını (spread) hesaba katar; hareket spread'i aşmıyorsa öneri üretmez.
   - **SAT:** teyitli düşüş + zirveden geri çekilme. Kârdayken daha erken çıkar, zarardayken yalnızca güçlü düşüşte önerir.
   - **AL:** teyitli yükseliş veya büyük düşüş sonrası toparlanma. Son 4 saatte sattığından pahalıya geri alım önermez.
@@ -17,9 +17,12 @@ Android uygulaması GetirFinans XAG fiyatlarını izler ve fiyat **hızına** da
 - **K/Z:** Eldeki miktarın K/Z'si, gerçekleşmiş K/Z, **başlangıçtan beri toplam K/Z** (ilk girilen miktar ve maliyet + tüm al/satlar) ve "hiç satmasaydın" karşılaştırması gösterilir.
 
 ## Piyasa saatleri (`MarketSchedule.java`, Türkiye saati)
-- **Hafta sonu (Cmt-Paz):** hiç fiyat çekilmez, öneri/bildirim yok; Pazartesi 00:00'da kendiliğinden devam eder.
+- **Hafta sonu dahil takip hiç durmaz.** Piyasanın kapalı olduğu takvimden değil fiyattan anlaşılır (aşağıya bak).
 - **Hafta içi gece (00:00-07:00):** 5 dakikada bir kontrol, öneri ve bildirim yok (fiyatlar yine kaydedilir). Gece de öneri istersen `NIGHT_SIGNALS = true`.
 - **Fiyattan tespit:** Site piyasa kapalıyken anormal fiyat gösterirse (ör. 150 / 50, alış-satış farkı 10 TL'den büyük) uygulama bunu hata saymaz, "piyasa kapalı" durumuna geçer ve 10 dakikada bir tekrar bakar. Resmî açılış/kapanış saatleri takvimde yoktur; bu yüzden Cuma akşamı ve Pazar gecesi bu tespit devreye girer.
+
+## Bildirim denemesi
+Ana ekrandaki **TEST BİLDİRİMİ GÖNDER** düğmesi, bildirim sisteminin çalıştığını gerçek öneri beklemeden kontrol eder (hiçbir şey kaydedilmez).
 
 ## Ayarlar
 Eşikler `TradingAlgorithm.java` en üstündeki sabitlerdedir (`SPREAD_FACTOR`, `DIST_*`, `MIN_TRADE_GAP_MIN`, `FRACTION_*`).

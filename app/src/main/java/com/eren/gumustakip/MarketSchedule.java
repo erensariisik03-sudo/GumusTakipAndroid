@@ -5,11 +5,11 @@ import java.util.TimeZone;
 
 /**
  * Takip yoğunluğunu saate göre ayarlar (Türkiye saati).
- *  - HAFTA SONU (Cumartesi-Pazar): piyasa kapalı, hiç fiyat çekilmez, algoritma/bildirim kapalı.
  *  - GECE (hafta içi 00:00-07:00): seyrek kontrol, bildirim/öneri yok, fiyatlar yine kaydedilir.
- *  - AÇIK: normal çalışma.
- * Resmî açılış/kapanış saatleri bilinmediği için Cuma akşamı / Pazar gecesi gibi sınır saatlerde
- * piyasanın kapalı olduğu ayrıca FİYATTAN anlaşılır (alış-satış farkı 10 TL'den büyükse kapalı sayılır).
+ *  - Diğer tüm zamanlar (hafta sonu dahil): normal çalışma. Takip HİÇ DURMAZ.
+ * Piyasanın kapalı olduğu takvimden değil FİYATTAN anlaşılır: site anormal fiyat gösterirse
+ * (alış-satış farkı 10 TL'den büyük, ör. 150 / 50) "piyasa kapalı" durumuna geçilir, 10 dakikada
+ * bir tekrar bakılır ve fiyat normale dönünce kendiliğinden devam edilir.
  */
 public final class MarketSchedule {
     public enum Mode { OPEN, NIGHT, WEEKEND }

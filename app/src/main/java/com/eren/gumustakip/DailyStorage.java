@@ -9,15 +9,14 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * Günlük TXT kaydını yönetir. Gün değişince eski dosya SİLİNMEZ, tarihli arşive taşınır
- * (gumus_fiyat_YYYY-MM-DD.txt) ve 14 günden eskiler temizlenir.
+ * Günlük TXT kaydını yönetir. Gün değişince dosya SİLİNMEZ, tarihli arşive taşınır
+ * (gumus_fiyat_YYYY-MM-DD.txt) ve arşivler ASLA temizlenmez.
  * Fiyat geçmişi (TickStore) ve portföy ayarları gün değişiminden etkilenmez.
  */
 public final class DailyStorage {
     private static final String PREFS = "gumus";
     private static final String DAY_KEY = "data_day";
     private static final String HISTORY_FILE = "gumus_fiyat_gecmisi.txt";
-    private static final long KEEP_ARCHIVE_MS = 14L * 24 * 3600_000L;
 
     private DailyStorage() {}
 
@@ -30,27 +29,15 @@ public final class DailyStorage {
         prefs.edit().putString(DAY_KEY, today).apply();
 
         File history = new File(context.getFilesDir(), HISTORY_FILE);
-        if (history.exists()) {
-            if (!savedDay.isEmpty() && history.length() > 0) {
-                File archive = new File(context.getFilesDir(), "gumus_fiyat_" + savedDay + ".txt");
-                if (!history.renameTo(archive)) history.delete();
-            } else {
-                history.delete();
-            }
-        }
-        pruneArchives(context);
-    }
-
-    private static void pruneArchives(Context context) {
-        File[] files = context.getFilesDir().listFiles();
-        if (files == null) return;
-        long limit = System.currentTimeMillis() - KEEP_ARCHIVE_MS;
-        for (File f : files) {
-            String n = f.getName();
-            if (n.startsWith("gumus_fiyat_") && n.endsWith(".txt") && !n.equals(HISTORY_FILE) && f.lastModified() < limit) {
-                //noinspection ResultOfMethodCallIgnored
-                f.delete();
-            }
+        if (history.exists() && history.length() > 0) {
+            // Kayıt hangi güne aitse o tarihle arşivlenir (ilk kurulumda dosyanın son değişme günü).
+            String day = savedDay.isEmpty()
+                    ? new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(history.lastModified()))
+                    : savedDay;
+            File archive = new File(context.getFilesDir(), "gumus_fiyat_" + day + ".txt");
+            if (archive.exists()) archive = new File(context.getFilesDir(), "gumus_fiyat_" + day + "_" + System.currentTimeMillis() + ".txt");
+            //noinspection ResultOfMethodCallIgnored
+            history.renameTo(archive);
         }
     }
 

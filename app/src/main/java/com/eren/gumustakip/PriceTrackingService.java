@@ -19,6 +19,7 @@ import java.util.concurrent.Executors;
 public class PriceTrackingService extends Service {
     public static final String ACTION_START = "START";
     public static final String ACTION_STOP = "STOP";
+    public static final String ACTION_TEST = "TEST";
     private static final String TAG = "GumusTakip";
 
     private static final String CHANNEL_STATUS_ID = "gumus_status_channel";
@@ -29,6 +30,7 @@ public class PriceTrackingService extends Service {
     private static final int LEVEL_NOTIFICATION_ID = 2202;
     private static final int SIGNAL_NOTIFICATION_ID = 2204;
     private static final int INFO_NOTIFICATION_ID = 2205;
+    private static final int TEST_NOTIFICATION_ID = 2206;
 
     /** Fiyat bu kadar TL oynayınca "artış/azalış" bildirimi gelir. */
     private static final double LEVEL_STEP_TL = 1.0;
@@ -58,6 +60,11 @@ public class PriceTrackingService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_TEST.equals(intent.getAction())) {
+            postTestSignal();
+            if (!running) stopSelf();
+            return running ? START_STICKY : START_NOT_STICKY;
+        }
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             prefs.edit().putBoolean("tracking_enabled", false).apply();
             stopTracking();
@@ -92,22 +99,18 @@ public class PriceTrackingService extends Service {
         try {
             ticks.clear();
             ticks.addAll(TickStore.load(this, System.currentTimeMillis()));
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.e(TAG, "Geçmiş yüklenemedi", e);
         }
         while (running) {
             long started = System.currentTimeMillis();
-            MarketSchedule.Mode mode = MarketSchedule.modeAt(started);
-            boolean night = mode == MarketSchedule.Mode.NIGHT;
-            long normalMs = getPositiveLong("control_interval_sec", 60) * 1000L;
-            long activeMs = night ? Math.max(normalMs, MarketSchedule.NIGHT_POLL_MS) : normalMs; // gece seyrek kontrol
-            long waitMs;
-
-            if (mode == MarketSchedule.Mode.WEEKEND) {
-                // Hafta sonu: hiç istek yapılmaz, yalnızca saat kontrol edilir.
-                enterClosed("Piyasa kapalı (hafta sonu). Pazartesi 00:00'dan sonra kendiliğinden devam eder.");
-                waitMs = MarketSchedule.CLOSED_RECHECK_MS;
-            } else {
+            long waitMs = 30_000L;
+            // Bu blok HİÇBİR hatada döngüyü öldürmez: hata olursa kaydedilir ve takip devam eder.
+            try {
+                // Hafta sonu dahil her gün denenir; piyasanın kapalı olduğu takvimden değil FİYATTAN anlaşılır.
+                boolean night = MarketSchedule.modeAt(started) == MarketSchedule.Mode.NIGHT;
+                long normalMs = getPositiveLong("control_interval_sec", 60) * 1000L;
+                long activeMs = night ? Math.max(normalMs, MarketSchedule.NIGHT_POLL_MS) : normalMs; // gece seyrek kontrol
                 try {
                     boolean ok = handlePrice(PriceTracker.fetch(), started, night);
                     // Başarısız/şüpheli okumada daha kısa aralıkla tekrar dene (gece 1 dk, gündüz 20 sn).
@@ -119,6 +122,8 @@ public class PriceTrackingService extends Service {
                     handleFailure(e.getMessage());
                     waitMs = Math.min(activeMs, night ? 60_000L : 20_000L);
                 }
+            } catch (Throwable t) {
+                Log.e(TAG, "Döngü hatası (takip devam ediyor)", t);
             }
 
             long sleepMs = Math.max(1000L, waitMs - (System.currentTimeMillis() - started));
@@ -230,21 +235,7 @@ public class PriceTrackingService extends Service {
         SharedPreferences.Editor e = prefs.edit();
         Portfolio.putD(e, "last_sell", sell);
         Portfolio.putD(e, "last_buy", buy);
-        e.putString("last_ts", fullTs);
-
-        JSONArray rows;
-        try { rows = new JSONArray(prefs.getString("live_rows", "[]")); } catch (Exception ex) { rows = new JSONArray(); }
-        JSONArray next = new JSONArray();
-        try {
-            for (int i = Math.max(0, rows.length() - 29); i < rows.length(); i++) next.put(rows.get(i));
-            JSONObject obj = new JSONObject();
-            obj.put("time", timeOnly);
-            obj.put("timestamp", System.currentTimeMillis());
-            obj.put("buy", buy);
-            obj.put("sell", sell);
-            next.put(obj);
-        } catch (Exception ignored) { }
-        e.putString("live_rows", next.toString()).apply();
+        e.putString("last_ts", fullTs).apply();
     }
 
     private void sendUiUpdate() {
@@ -348,6 +339,15 @@ public class PriceTrackingService extends Service {
             nm.notify(SIGNAL_NOTIFICATION_ID, buildNotification(sell ? CHANNEL_DOWN_ID : CHANNEL_UP_ID, title,
                     s.message + "\n\nİşlemi yaptıysan uygulamayı açıp yanıtla. Otomatik işlem yapılmaz.",
                     sell ? Color.RED : Color.GREEN));
+        }
+    }
+
+    /** Bildirim sisteminin çalıştığını denemek için. Gerçek öneri değildir, hiçbir şey kaydedilmez. */
+    private void postTestSignal() {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm != null) {
+            nm.notify(TEST_NOTIFICATION_ID, buildNotification(CHANNEL_UP_ID, "TEST: AL önerisi",
+                    "AL: 10 gram al (nakdinin 1/4'ü ≈ 1.000 TL)\nBu bir deneme bildirimidir; gerçek öneri değildir, hiçbir işlem kaydedilmedi.", Color.GREEN));
         }
     }
 

@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.view.View;
 import android.widget.*;
 
 import androidx.core.content.FileProvider;
@@ -22,6 +23,7 @@ import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
@@ -36,6 +38,7 @@ public class MainActivity extends Activity {
     private AlertDialog signalDialog;
     private long shownSignalTime = -1;
     private boolean showDetail = false;
+    private ScrollView tableScroll;
 
     private final BroadcastReceiver updateReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -97,12 +100,11 @@ public class MainActivity extends Activity {
 
         ImageView cover = new ImageView(this);
         cover.setImageResource(R.drawable.gumus_cover);
-        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        cover.setAdjustViewBounds(true);               // görsel kırpılmadan, tam genişlikte gösterilir
+        cover.setScaleType(ImageView.ScaleType.FIT_CENTER);
         LinearLayout.LayoutParams cp = matchWrap(0);
-        cp.height = dp(210);
-        cp.setMargins(0, 0, 0, dp(14));
+        cp.setMargins(0, 0, 0, dp(10));
         root.addView(cover, cp);
-        root.addView(text("GÜMÜŞ TAKİP", 28, Color.WHITE, true), matchWrap(0));
         root.addView(text("GetirFinans · XAG · hız tabanlı al/sat algoritması", 14, Color.LTGRAY, false), matchWrap(0));
 
         // Portföy
@@ -153,18 +155,26 @@ public class MainActivity extends Activity {
         live.addView(answerSignal, matchWrap(0));
         Button detailButton = button("ALGORİTMA DETAYINI GÖSTER / GİZLE");
         live.addView(detailButton, matchWrap(0));
+        Button testButton = button("TEST BİLDİRİMİ GÖNDER");
+        live.addView(testButton, matchWrap(0));
         Button historyButton = button("İŞLEM GEÇMİŞİ / KÂR-ZARAR");
         live.addView(historyButton, matchWrap(0));
         Button resetButton = button("BAŞLANGICI SIFIRLA (K/Z'yi yeniden başlat)");
         live.addView(resetButton, matchWrap(0));
         root.addView(live, matchWrap(0));
 
-        // Tablo
+        // Tablo: kayıtlar silinmez, yeni satır hep en alta eklenir
         LinearLayout table = card();
-        addLabel(table, "SON ANLIK VERİLER (30 KAYIT)");
-        liveTableView = text("Henüz veri yok.", 13, Color.LTGRAY, false);
+        addLabel(table, "FİYAT KAYITLARI (silinmez · yeni satır en altta)");
+        TextView tableHeader = text(String.format(Locale.US, "%-15s %8s %8s", "Tarih Saat", "Alış", "Satış"), 12, Color.WHITE, true);
+        tableHeader.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        table.addView(tableHeader, matchWrap(0));
+        liveTableView = text("Henüz veri yok.", 12, Color.LTGRAY, false);
         liveTableView.setTypeface(Typeface.MONOSPACE);
-        table.addView(liveTableView, matchWrap(0));
+        tableScroll = new ScrollView(this);
+        tableScroll.addView(liveTableView);
+        tableScroll.setOnTouchListener((v, ev) -> { v.getParent().requestDisallowInterceptTouchEvent(true); return false; });
+        table.addView(tableScroll, new LinearLayout.LayoutParams(-1, dp(360)));
         root.addView(table, matchWrap(0));
 
         // Veri
@@ -172,14 +182,14 @@ public class MainActivity extends Activity {
         addLabel(data, "VERİLER NEREDE KAYDEDİLİYOR?");
         pathView = text(getFilesDir().getAbsolutePath(), 12, Color.WHITE, false);
         data.addView(pathView, matchWrap(0));
-        data.addView(text("Günlük dosya: gumus_fiyat_gecmisi.txt (gün değişince tarihli arşive taşınır, 14 gün saklanır)\nAlgoritma verisi: gumus_ticks.csv (son 48 saat, gün değişiminde silinmez)", 12, Color.LTGRAY, false), matchWrap(0));
+        data.addView(text("Tüm fiyatlar gumus_ticks.csv dosyasına eklenir ve hiç silinmez.\nGünlük okunabilir kayıt: gumus_fiyat_gecmisi.txt (gün değişince tarihli arşive taşınır, arşivler silinmez).", 12, Color.LTGRAY, false), matchWrap(0));
         Button share = button("GÜNLÜK TXT DOSYASINI PAYLAŞ");
         data.addView(share, matchWrap(0));
-        Button shareCsv = button("FİYAT VERİSİ (CSV, 48 SAAT) PAYLAŞ");
+        Button shareCsv = button("TÜM FİYAT VERİSİNİ (CSV) PAYLAŞ");
         data.addView(shareCsv, matchWrap(0));
         root.addView(data, matchWrap(0));
 
-        root.addView(text("Algoritma fiyatın yükseliş/düşüş hızına ve alış-satış farkına bakar. Parçalı işlemlerde miktar 1/4 ile 1/2 arasında önerilir. İşlem otomatik yapılmaz, kâr garantisi yoktur. Hafta sonu ve gece takip yoğunluğu otomatik düşer. Alım-satımı yalnızca gerçekten yaptıysan kaydet.", 13, Color.GRAY, false), matchWrap(0));
+        root.addView(text("Algoritma fiyatın yükseliş/düşüş hızına ve alış-satış farkına bakar. Parçalı işlemlerde miktar 1/4 ile 1/2 arasında önerilir. İşlem otomatik yapılmaz, kâr garantisi yoktur. Gece (hafta içi 00:00-07:00) kontrol seyrekleşir; piyasa kapalıyken uygulama bekler ve açılınca kendiliğinden devam eder. Alım-satımı yalnızca gerçekten yaptıysan kaydet.", 13, Color.GRAY, false), matchWrap(0));
 
         startButton.setOnClickListener(v -> startTracking());
         stopButton.setOnClickListener(v -> stopTracking());
@@ -189,6 +199,12 @@ public class MainActivity extends Activity {
         answerSignal.setOnClickListener(v -> {
             if (!prefs.getBoolean("signal_pending", false)) Toast.makeText(this, "Yanıt bekleyen öneri yok.", Toast.LENGTH_SHORT).show();
             else showPendingSignalIfNeeded(true);
+        });
+        testButton.setOnClickListener(v -> {
+            Intent t = new Intent(this, PriceTrackingService.class);
+            t.setAction(PriceTrackingService.ACTION_TEST);
+            startService(t);
+            Toast.makeText(this, "Test bildirimi gönderildi. Gelmezse telefon bildirim ayarlarını kontrol et.", Toast.LENGTH_LONG).show();
         });
         detailButton.setOnClickListener(v -> { showDetail = !showDetail; refreshLive(); });
         historyButton.setOnClickListener(v -> showTradeHistory());
@@ -325,18 +341,18 @@ public class MainActivity extends Activity {
     private void loadLiveTable() {
         if (liveTableView == null) return;
         try {
-            JSONArray a = new JSONArray(prefs.getString("live_rows", "[]"));
-            if (a.length() == 0) { liveTableView.setText("Henüz veri yok."); return; }
+            List<TradingAlgorithm.Tick> rows = TickStore.tail(this, 1000);
+            if (rows.isEmpty()) { liveTableView.setText("Henüz veri yok."); return; }
+            boolean atBottom = tableScroll.getScrollY() + tableScroll.getHeight() >= liveTableView.getHeight() - dp(40);
+            java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("dd.MM HH:mm:ss", Locale.getDefault());
             StringBuilder sb = new StringBuilder();
-            sb.append(String.format(Locale.US, "%-9s %-10s %-10s\n", "Saat", "Alış", "Satış"));
-            sb.append("───────────────────────────\n");
-            for (int i = a.length() - 1; i >= 0; i--) {
-                JSONObject o = a.getJSONObject(i);
-                sb.append(String.format(Locale.US, "%-9s %-10.4f %-10.4f\n", o.optString("time", ""), o.optDouble("buy", 0), o.optDouble("sell", 0)));
+            for (TradingAlgorithm.Tick t : rows) { // eskiden yeniye: yeni kayıt hep en altta
+                sb.append(String.format(Locale.US, "%-15s %8s %8s\n", f.format(new Date(t.ts)), Fmt.n2(t.buy), Fmt.n2(t.sell)));
             }
             liveTableView.setText(sb.toString());
+            if (atBottom) tableScroll.post(() -> tableScroll.fullScroll(View.FOCUS_DOWN));
         } catch (Exception e) {
-            liveTableView.setText("Anlık tablo okunamadı.");
+            liveTableView.setText("Fiyat tablosu okunamadı.");
         }
     }
 
