@@ -53,6 +53,8 @@ public class MainActivity extends Activity {
     private static final String[] RANGE_LABELS = {"1S", "4S", "1G", "3G", "7G"};
     private static final String[] RANGE_NAMES = {"Son 1 saat", "Son 4 saat", "Son 1 gün", "Son 3 gün", "Son 7 gün"};
     private static final long[] RANGE_MS = {3600_000L, 4 * 3600_000L, 24 * 3600_000L, 72 * 3600_000L, 168 * 3600_000L};
+    /** Her aralık için mum süresi (dk): 1 dakikalık mumda tek okuma olur, çizgiye dönüşür. */
+    private static final long[] RANGE_CANDLE_MIN = {5, 5, 15, 60, 120};
     private int chartRange = 2;
     private boolean chartLine = false;
     private long chartInterval = 0;
@@ -450,7 +452,7 @@ public class MainActivity extends Activity {
         chartExecutor.execute(() -> {
             long now = System.currentTimeMillis();
             long from = now - RANGE_MS[range];
-            long iv = ChartData.pickInterval(RANGE_MS[range], 100);
+            long iv = RANGE_CANDLE_MIN[range] * 60_000L;
             List<ChartData.Candle> cs;
             try { cs = ChartData.build(TickStore.since(this, from, code), from, iv); }
             catch (Exception e) { cs = new java.util.ArrayList<>(); }

@@ -10,8 +10,9 @@ public final class ChartData {
 
     public static final class Candle {
         public final long ts; public final double o, h, l, c;
-        public Candle(long ts, double o, double h, double l, double c) { this.ts = ts; this.o = o; this.h = h; this.l = l; this.c = c; }
-        public boolean up() { return c >= o; }
+        /** +1: bir önceki kapanıştan yüksek (yeşil), -1: düşük (kırmızı), 0: değişmedi (gri). İlk mumda kendi açılışına göre. */
+        public final int dir;
+        public Candle(long ts, double o, double h, double l, double c, int dir) { this.ts = ts; this.o = o; this.h = h; this.l = l; this.c = c; this.dir = dir; }
     }
 
     public static final class Stats {
@@ -42,7 +43,7 @@ public final class ChartData {
             long b = Math.floorDiv(t.ts + off, intervalMs) * intervalMs - off;
             double p = t.sell;
             if (b != curBucket) {
-                if (curBucket != Long.MIN_VALUE) out.add(new Candle(curBucket, o, h, l, c));
+                if (curBucket != Long.MIN_VALUE) out.add(new Candle(curBucket, o, h, l, c, 0));
                 curBucket = b; o = h = l = c = p;
             } else {
                 if (p > h) h = p;
@@ -50,7 +51,25 @@ public final class ChartData {
                 c = p;
             }
         }
-        if (curBucket != Long.MIN_VALUE) out.add(new Candle(curBucket, o, h, l, c));
+        if (curBucket != Long.MIN_VALUE) out.add(new Candle(curBucket, o, h, l, c, 0));
+        return link(out);
+    }
+
+    /**
+     * Borsa grafiklerindeki gibi: her mum bir öncekinin kapanışından açılır (aradaki sıçramalar gövdede görünür)
+     * ve rengi, kapanışın bir önceki kapanışa göre durumundan gelir.
+     */
+    private static List<Candle> link(List<Candle> raw) {
+        List<Candle> out = new ArrayList<>();
+        double prevClose = Double.NaN;
+        for (Candle k : raw) {
+            double o = Double.isNaN(prevClose) ? k.o : prevClose;
+            double h = Math.max(k.h, o), l = Math.min(k.l, o);
+            double ref = Double.isNaN(prevClose) ? k.o : prevClose;
+            int dir = k.c > ref + 1e-9 ? 1 : k.c < ref - 1e-9 ? -1 : 0;
+            out.add(new Candle(k.ts, o, h, l, k.c, dir));
+            prevClose = k.c;
+        }
         return out;
     }
 

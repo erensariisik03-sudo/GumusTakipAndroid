@@ -24,6 +24,7 @@ public class ChartView extends View {
     public static final int UP = Color.rgb(38, 194, 129);
     public static final int DOWN = Color.rgb(239, 83, 80);
     private static final int BG = Color.rgb(16, 22, 32);
+    public static final int FLAT = Color.rgb(140, 150, 165);
     private static final int GRID = Color.rgb(40, 50, 64);
     private static final int TEXT = Color.rgb(170, 180, 195);
 
@@ -164,7 +165,7 @@ public class ChartView extends View {
             for (int i = 0; i < n; i++) {
                 ChartData.Candle c = candles.get(i);
                 float xc = L + slot * (i + 0.5f);
-                p.setColor(c.up() ? UP : DOWN);
+                p.setColor(colorOf(c));
                 p.setStrokeWidth(Math.max(1f, 1f * s));
                 cv.drawLine(xc, yOf(c.h, lo, hi, T, B), xc, yOf(c.l, lo, hi, T, B), p);
                 float yo = yOf(c.o, lo, hi, T, B), yc = yOf(c.c, lo, hi, T, B);
@@ -228,11 +229,13 @@ public class ChartView extends View {
             p.setTextAlign(Paint.Align.LEFT);
             p.setColor(Color.WHITE);
             cv.drawText(l1, bx + 6 * s, by + 13 * s, p);
-            p.setColor(c.up() ? UP : DOWN);
+            p.setColor(colorOf(c));
             cv.drawText(l2, bx + 6 * s, by + 27 * s, p);
         }
         p.setTypeface(Typeface.DEFAULT);
     }
+
+    private static int colorOf(ChartData.Candle c) { return c.dir > 0 ? UP : c.dir < 0 ? DOWN : FLAT; }
 
     private static float yOf(double v, double lo, double hi, float T, float B) {
         return (float) (B - (v - lo) / (hi - lo) * (B - T));
