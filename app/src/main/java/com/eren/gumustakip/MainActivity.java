@@ -3,6 +3,7 @@ package com.eren.gumustakip;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.NotificationManager;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.graphics.*;
@@ -20,11 +21,13 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
     private static final int NOTIFICATION_REQUEST = 1001;
@@ -39,12 +42,30 @@ public class MainActivity extends Activity {
     private long shownSignalTime = -1;
     private boolean showDetail = false;
     private ScrollView tableScroll;
+    private TextView headerView, chartSummary;
+    private RadioButton rbGetir, rbKuveyt;
+    private RadioGroup sourceGroup;
+    private ChartView chartView;
+    private Button[] rangeButtons;
+    private Button modeButton;
+
+    // Grafik aralıkları: 1 saat, 4 saat, 1 gün, 3 gün, 7 gün
+    private static final String[] RANGE_LABELS = {"1S", "4S", "1G", "3G", "7G"};
+    private static final String[] RANGE_NAMES = {"Son 1 saat", "Son 4 saat", "Son 1 gün", "Son 3 gün", "Son 7 gün"};
+    private static final long[] RANGE_MS = {3600_000L, 4 * 3600_000L, 24 * 3600_000L, 72 * 3600_000L, 168 * 3600_000L};
+    private int chartRange = 2;
+    private boolean chartLine = false;
+    private long chartInterval = 0;
+    private List<ChartData.Candle> chartCandles = new java.util.ArrayList<>();
+    private int chartToken = 0;
+    private final ExecutorService chartExecutor = Executors.newSingleThreadExecutor();
 
     private final BroadcastReceiver updateReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (ACTION_UPDATE_UI.equals(intent.getAction())) {
                 refreshLive();
                 loadLiveTable();
+                refreshChart();
                 // Uygulama açıkken yeni bir öneri geldiyse bir kez sor (aynı öneri için tekrar tekrar sormaz).
                 showPendingSignalIfNeeded(false);
             }
@@ -56,11 +77,14 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences(Portfolio.PREFS, MODE_PRIVATE);
         pf = new Portfolio(this);
         DailyStorage.ensureToday(this);
+        chartRange = Math.max(0, Math.min(RANGE_MS.length - 1, prefs.getInt("chart_range", 2)));
+        chartLine = prefs.getBoolean("chart_line", false);
         buildUi();
         loadSavedInputs();
         requestNotificationPermission();
         refreshLive();
         loadLiveTable();
+        refreshChart();
         updateScheduleLabel();
         // Öneri penceresi yalnızca onResume'da açılır (eskiden onCreate+onResume ikisi birden açıyordu).
     }
@@ -79,8 +103,14 @@ public class MainActivity extends Activity {
         else registerReceiver(updateReceiver, f);
         refreshLive();
         loadLiveTable();
+        refreshChart();
         updateScheduleLabel();
         showPendingSignalIfNeeded(true);
+    }
+
+    @Override protected void onDestroy() {
+        chartExecutor.shutdownNow();
+        super.onDestroy();
     }
 
     @Override protected void onPause() {
@@ -105,7 +135,8 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams cp = matchWrap(0);
         cp.setMargins(0, 0, 0, dp(10));
         root.addView(cover, cp);
-        root.addView(text("GetirFinans · XAG · hız tabanlı al/sat algoritması", 14, Color.LTGRAY, false), matchWrap(0));
+        headerView = text("", 14, Color.LTGRAY, false);
+        root.addView(headerView, matchWrap(0));
 
         // Portföy
         LinearLayout card = card();
@@ -128,6 +159,15 @@ public class MainActivity extends Activity {
 
         // Ayarlar
         LinearLayout settings = card();
+        addLabel(settings, "Fiyat kaynağı");
+        sourceGroup = new RadioGroup(this);
+        sourceGroup.setOrientation(LinearLayout.VERTICAL);
+        rbGetir = radio("GetirFinans (XAG)");
+        rbKuveyt = radio("Kuveyt Türk gram gümüş (doviz.com üzerinden)");
+        sourceGroup.addView(rbGetir);
+        sourceGroup.addView(rbKuveyt);
+        settings.addView(sourceGroup, matchWrap(0));
+        settings.addView(text("Kaynak değişince algoritma ve grafik yalnızca o kaynağın kayıtlarını kullanır; iki kaynağın verisi karışmaz.", 12, Color.LTGRAY, false), matchWrap(0));
         addLabel(settings, "Zamanlama Ayarları");
         controlIntervalInput = input("Site kontrol aralığı (saniye) · 40+ tavsiye edilir");
         settings.addView(controlIntervalInput, matchWrap(0));
@@ -163,6 +203,50 @@ public class MainActivity extends Activity {
         live.addView(resetButton, matchWrap(0));
         root.addView(live, matchWrap(0));
 
+        // Grafik
+        LinearLayout chartCard = card();
+        addLabel(chartCard, "FİYAT GRAFİĞİ (satış fiyatı · yeşil artış, kırmızı düşüş)");
+        LinearLayout ranges = new LinearLayout(this);
+        ranges.setOrientation(LinearLayout.HORIZONTAL);
+        rangeButtons = new Button[RANGE_LABELS.length];
+        for (int i = 0; i < RANGE_LABELS.length; i++) {
+            final int idx = i;
+            Button b = button(RANGE_LABELS[i]);
+            b.setMinWidth(0); b.setMinimumWidth(0);
+            b.setOnClickListener(v -> {
+                chartRange = idx;
+                prefs.edit().putInt("chart_range", idx).apply();
+                refreshChart();
+            });
+            rangeButtons[i] = b;
+            ranges.addView(b, weightWrap(1));
+        }
+        chartCard.addView(ranges, matchWrap(0));
+        chartSummary = text("Grafik hazırlanıyor…", 12, Color.LTGRAY, false);
+        chartCard.addView(chartSummary, matchWrap(0));
+        chartView = new ChartView(this);
+        chartCard.addView(chartView, new LinearLayout.LayoutParams(-1, dp(300)));
+        LinearLayout chartButtons = new LinearLayout(this);
+        chartButtons.setOrientation(LinearLayout.HORIZONTAL);
+        modeButton = button("");
+        Button shareChart = button("GRAFİĞİ PNG PAYLAŞ");
+        chartButtons.addView(modeButton, weightWrap(1));
+        chartButtons.addView(shareChart, weightWrap(1));
+        chartCard.addView(chartButtons, matchWrap(0));
+        chartCard.addView(text("Dokununca mumun değerleri görünür (A açılış · Y yüksek · D düşük · K kapanış). PNG'yi bir yapay zekâya atıp eğilimi yorumlatabilirsin; sayılar görselin üstünde yazılıdır.", 12, Color.LTGRAY, false), matchWrap(0));
+        root.addView(chartCard, matchWrap(0));
+        modeButton.setOnClickListener(v -> {
+            chartLine = !chartLine;
+            prefs.edit().putBoolean("chart_line", chartLine).apply();
+            refreshChart();
+        });
+        shareChart.setOnClickListener(v -> shareChartPng());
+        sourceGroup.setOnCheckedChangeListener((g, id) -> {
+            String src = id == rbKuveyt.getId() ? PriceSource.KUVEYT : PriceSource.GETIR;
+            if (src.equals(currentSource())) return; // yükleme sırasında tetiklenen boş değişiklik
+            changeSource(src);
+        });
+
         // Tablo: kayıtlar silinmez, yeni satır hep en alta eklenir
         LinearLayout table = card();
         addLabel(table, "FİYAT KAYITLARI (silinmez · yeni satır en altta)");
@@ -182,7 +266,7 @@ public class MainActivity extends Activity {
         addLabel(data, "VERİLER NEREDE KAYDEDİLİYOR?");
         pathView = text(getFilesDir().getAbsolutePath(), 12, Color.WHITE, false);
         data.addView(pathView, matchWrap(0));
-        data.addView(text("Tüm fiyatlar gumus_ticks.csv dosyasına eklenir ve hiç silinmez.\nGünlük okunabilir kayıt: gumus_fiyat_gecmisi.txt (gün değişince tarihli arşive taşınır, arşivler silinmez).", 12, Color.LTGRAY, false), matchWrap(0));
+        data.addView(text("Tüm fiyatlar gumus_ticks.csv dosyasına eklenir ve hiç silinmez (4. sütun kaynak: G = GetirFinans, K = Kuveyt Türk).\nGünlük okunabilir kayıt: gumus_fiyat_gecmisi.txt (gün değişince tarihli arşive taşınır, arşivler silinmez).", 12, Color.LTGRAY, false), matchWrap(0));
         Button share = button("GÜNLÜK TXT DOSYASINI PAYLAŞ");
         data.addView(share, matchWrap(0));
         Button shareCsv = button("TÜM FİYAT VERİSİNİ (CSV) PAYLAŞ");
@@ -283,6 +367,8 @@ public class MainActivity extends Activity {
     }
 
     private void loadSavedInputs() {
+        ((currentSource().equals(PriceSource.KUVEYT)) ? rbKuveyt : rbGetir).setChecked(true);
+        updateSourceTexts();
         setInput(gramInput, pf.grams(), 4);
         setInput(costInput, pf.cost(), 4);
         setInput(cashInput, pf.cash(), 2);
@@ -307,6 +393,112 @@ public class MainActivity extends Activity {
             scheduleView.setText("Site kontrolü: " + prefs.getLong("control_interval_sec", 60) + " sn · Algoritma: aktif");
     }
 
+    // ------------------------------------------------------------------ kaynak / grafik
+
+    private String currentSource() { return PriceSource.normalize(prefs.getString(PriceSource.PREF_KEY, PriceSource.GETIR)); }
+
+    private void updateSourceTexts() {
+        if (headerView != null)
+            headerView.setText(PriceSource.label(currentSource()) + " · gram gümüş · hız tabanlı al/sat algoritması");
+    }
+
+    /** Kaynak değişince diğer kaynağa ait referanslar temizlenir; servis bir sonraki turda yeni kaynağa geçer. */
+    private void changeSource(String src) {
+        prefs.edit().putString(PriceSource.PREF_KEY, src)
+                .putBoolean("signal_pending", false)
+                .remove("level_anchor").remove("signal_mismatch_since")
+                .remove("last_sell").remove("last_buy").remove("last_ts")
+                .putString("market_state", "OPEN").putString("market_note", "")
+                .putString("algo_status", "Kaynak değişti: " + PriceSource.label(src) + " verisi toplanıyor.")
+                .putString("algo_detail", "").apply();
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm != null) { nm.cancel(2204); nm.cancel(2202); } // eski kaynağın öneri/seviye bildirimleri
+        updateSourceTexts();
+        refreshLive();
+        loadLiveTable();
+        refreshChart();
+        Toast.makeText(this, "Kaynak: " + PriceSource.label(src) + ". Takip açıksa bir sonraki kontrolde geçer.", Toast.LENGTH_LONG).show();
+    }
+
+    private String chartTitle() {
+        return "Gram Gümüş · " + PriceSource.label(currentSource()) + " · " + RANGE_NAMES[chartRange]
+                + " · " + (chartInterval / 60_000L >= 60 ? (chartInterval / 3600_000L) + " saatlik" : (chartInterval / 60_000L) + " dk") + (chartLine ? " çizgi" : " mum");
+    }
+
+    private String statsLine1(ChartData.Stats st) {
+        return "Açılış " + Fmt.n2(st.open) + " → Kapanış " + Fmt.n2(st.close) + "  (" + Fmt.signed2(st.change) + " TL · " + Fmt.pct(st.pct) + ")";
+    }
+
+    private String statsLine2(ChartData.Stats st) {
+        return "En yüksek " + Fmt.n2(st.high) + " · En düşük " + Fmt.n2(st.low) + " · Aralık " + Fmt.n2(st.high - st.low) + " TL";
+    }
+
+    private String rangeLine(ChartData.Stats st) {
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault());
+        return "Veri: " + f.format(new Date(st.from)) + " – " + f.format(new Date(st.to)) + " · satış fiyatı · " + chartCandles.size() + " mum";
+    }
+
+    /** Seçili kaynak ve aralık için mumları arka planda hazırlayıp grafiği günceller. */
+    private void refreshChart() {
+        if (chartView == null) return;
+        for (int i = 0; i < rangeButtons.length; i++) rangeButtons[i].setAlpha(i == chartRange ? 1f : 0.5f);
+        modeButton.setText(chartLine ? "MUM GÖSTER" : "ÇİZGİ GÖSTER");
+        final int token = ++chartToken;
+        final int range = chartRange;
+        final boolean line = chartLine;
+        final String code = PriceSource.code(currentSource());
+        chartExecutor.execute(() -> {
+            long now = System.currentTimeMillis();
+            long from = now - RANGE_MS[range];
+            long iv = ChartData.pickInterval(RANGE_MS[range], 100);
+            List<ChartData.Candle> cs;
+            try { cs = ChartData.build(TickStore.since(this, from, code), from, iv); }
+            catch (Exception e) { cs = new java.util.ArrayList<>(); }
+            final List<ChartData.Candle> result = cs;
+            runOnUiThread(() -> {
+                if (isFinishing() || token != chartToken) return;
+                chartCandles = result;
+                chartInterval = iv;
+                chartView.setData(result, line);
+                ChartData.Stats st = ChartData.stats(result);
+                if (st == null) {
+                    chartSummary.setText("Bu aralıkta " + PriceSource.label(currentSource()) + " verisi yok.");
+                    chartSummary.setTextColor(Color.LTGRAY);
+                } else {
+                    chartSummary.setText(statsLine1(st) + "\n" + statsLine2(st));
+                    chartSummary.setTextColor(st.change >= 0 ? ChartView.UP : ChartView.DOWN);
+                }
+            });
+        });
+    }
+
+    /** Grafiği başlık ve sayılarla birlikte PNG yapıp paylaşır (ör. bir yapay zekâya göndermek için). */
+    private void shareChartPng() {
+        ChartData.Stats st = ChartData.stats(chartCandles);
+        if (st == null) { Toast.makeText(this, "Paylaşılacak grafik verisi yok.", Toast.LENGTH_SHORT).show(); return; }
+        try {
+            android.graphics.Bitmap bmp = chartView.export(chartTitle(), statsLine1(st), statsLine2(st), rangeLine(st), 1200);
+            File dir = new File(getCacheDir(), "charts");
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+            File[] old = dir.listFiles();
+            if (old != null) for (File o : old) //noinspection ResultOfMethodCallIgnored
+                o.delete();
+            File f = new File(dir, "gumus_grafik_" + new java.text.SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date()) + ".png");
+            try (FileOutputStream out = new FileOutputStream(f)) { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out); }
+            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", f);
+            Intent s = new Intent(Intent.ACTION_SEND);
+            s.setType("image/png");
+            s.putExtra(Intent.EXTRA_STREAM, uri);
+            s.putExtra(Intent.EXTRA_TEXT, chartTitle() + "\n" + statsLine1(st) + "\n" + statsLine2(st)
+                    + "\nBu grafikteki artış ve azalış dönemlerini, belirgin dönüş noktalarını ve genel eğilimi yorumlar mısın?");
+            s.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(s, "Grafiği paylaş"));
+        } catch (Exception e) {
+            Toast.makeText(this, "Grafik oluşturulamadı: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
     // ------------------------------------------------------------------ canlı ekran
 
     private void refreshLive() {
@@ -317,6 +509,9 @@ public class MainActivity extends Activity {
             priceView.setText("Alış: " + Fmt.n2(buy) + " TL\nSatış: " + Fmt.n2(sell) + " TL");
             portfolioView.setText(pf.summary(sell) + (pf.cash() > 0 ? "\nAlım için nakit: " + Fmt.tl(pf.cash()) : ""));
             updateView.setText("Son kontrol: " + ts);
+        } else {
+            priceView.setText("Alış: —\nSatış: —");
+            updateView.setText("Son kontrol: " + PriceSource.label(currentSource()) + " verisi bekleniyor");
         }
         String note = prefs.getString("market_note", "");
         statusView.setText("Takip durumu: " + (prefs.getBoolean("tracking_enabled", false) ? "aktif" : "kapalı")
@@ -341,7 +536,7 @@ public class MainActivity extends Activity {
     private void loadLiveTable() {
         if (liveTableView == null) return;
         try {
-            List<TradingAlgorithm.Tick> rows = TickStore.tail(this, 1000);
+            List<TradingAlgorithm.Tick> rows = TickStore.tail(this, 1000, PriceSource.code(currentSource()));
             if (rows.isEmpty()) { liveTableView.setText("Henüz veri yok."); return; }
             boolean atBottom = tableScroll.getScrollY() + tableScroll.getHeight() >= liveTableView.getHeight() - dp(40);
             java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("dd.MM HH:mm:ss", Locale.getDefault());
@@ -486,6 +681,14 @@ public class MainActivity extends Activity {
         e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
         e.setPadding(dp(12), dp(8), dp(12), dp(8));
         return e;
+    }
+
+    private RadioButton radio(String s) {
+        RadioButton r = new RadioButton(this);
+        r.setText(s);
+        r.setTextColor(Color.WHITE);
+        r.setTextSize(14);
+        return r;
     }
 
     private Button button(String s) { Button b = new Button(this); b.setText(s); b.setTextSize(12); return b; }

@@ -1,6 +1,14 @@
 # Gümüş Takip
 
-Android uygulaması GetirFinans XAG fiyatlarını izler ve fiyat **hızına** dayalı, açıklanabilir, kural tabanlı al/sat önerileri üretir. Yapay zekâ / API anahtarı yoktur. İşlem otomatik yapılmaz.
+Android uygulaması **GetirFinans XAG** veya **Kuveyt Türk gram gümüş** fiyatlarını (ekrandan seçilir) izler ve fiyat **hızına** dayalı, açıklanabilir, kural tabanlı al/sat önerileri üretir. Yapay zekâ / API anahtarı yoktur. İşlem otomatik yapılmaz.
+
+## Fiyat kaynağı
+- **GetirFinans:** getirfinans.com sayfasından okunur (eskisi gibi).
+- **Kuveyt Türk:** `altin.doviz.com/kuveyt-turk/gumus` sayfasındaki Kuveyt Türk alış/satış değeri okunur (`KuveytParser.java`, sayfa metninden; HTML sınıf adlarına bağlı değildir). Değer doviz.com'un sağladığı banka kurudur; bankanın kendi ekranından saniyeler farklı olabilir.
+- Kaynak değişince bekleyen öneri ve 1 TL çapası temizlenir. `gumus_ticks.csv` 4. sütunda kaynağı tutar (G / K, eski satırlar G sayılır); algoritma ve grafik yalnızca seçili kaynağın kayıtlarını kullanır.
+
+## Grafik
+Ana ekrandaki **FİYAT GRAFİĞİ** kartı: mum (OHLC) veya çizgi; **yeşil = artış, kırmızı = düşüş**. Aralıklar 1S / 4S / 1G / 3G / 7G, mum süresi otomatik seçilir. Dokununca mumun A/Y/D/K değerleri görünür. **GRAFİĞİ PNG PAYLAŞ** başlık ve sayılar (açılış, kapanış, en yüksek, en düşük, değişim) yazılı bir görsel üretir; bir yapay zekâya gönderip eğilim yorumlatılabilir. Grafik satış fiyatını çizer. Not: yapay zekâ grafiğin şeklini yorumlar, geleceği bilemez.
 
 ## Nasıl çalışır
 - **1 TL bildirimi:** Son bildirimden bu yana fiyat 1 TL artar/azalırsa bildirim gelir (son 15 dk hızı + başlangıçtan K/Z ile).
@@ -28,6 +36,11 @@ Ana ekrandaki **TEST BİLDİRİMİ GÖNDER** düğmesi, bildirim sisteminin çal
 Eşikler `TradingAlgorithm.java` en üstündeki sabitlerdedir (`SPREAD_FACTOR`, `DIST_*`, `MIN_TRADE_GAP_MIN`, `FRACTION_*`).
 
 ## Test / simülasyon
+`tools/ChartTest.java` Kuveyt ayrıştırıcıyı ve mum üretimini Android olmadan dener:
+```
+javac -d out app/src/main/java/com/eren/gumustakip/{TradingAlgorithm,Fmt,PriceSource,KuveytParser,ChartData}.java tools/ChartTest.java
+java -cp out ChartTest
+```
 `tools/Sim.java` algoritmayı sentetik fiyat serilerinde dener (Android gerekmez):
 ```
 javac -d out app/src/main/java/com/eren/gumustakip/TradingAlgorithm.java app/src/main/java/com/eren/gumustakip/Fmt.java tools/Sim.java

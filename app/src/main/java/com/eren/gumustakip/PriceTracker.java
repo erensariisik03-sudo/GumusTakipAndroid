@@ -20,15 +20,25 @@ public final class PriceTracker {
     private static final String URL_STR = "https://www.getirfinans.com/doviz-islemleri/";
     private static final String USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
     private static final Pattern PRICE_PATTERN = Pattern.compile("\\d{2,3}[\\.,]\\d{2,4}");
-    private static final Pattern PRICE_RANGE_PATTERN = Pattern.compile("(?i)^([5-9]\\d(?:[\\.,]\\d{2,4})?|1\\d{2}(?:[\\.,]\\d{2,4})?|2\\d{2}(?:[\\.,]\\d{2,4})?)$");
+    private static final Pattern PRICE_RANGE_PATTERN = Pattern.compile("^\\d{2,3}(?:[\\.,]\\d{2,4})?$");
+
+    /** Gram gümüş için makul fiyat aralığı (TL). Yüzde değişimi gibi sayıları fiyat sanmamak için sınırlıdır. */
+    public static final double PRICE_MIN = 30.0;
+    public static final double PRICE_MAX = 500.0;
+    private static final String KUVEYT_URL = "https://altin.doviz.com/kuveyt-turk/gumus";
 
     /** Alış-satış farkı bundan büyükse (TL) bu gerçek fiyat değil, piyasa kapalıyken görünen anormal değerdir. */
     public static final double MAX_SPREAD_TL = 10.0;
 
     private PriceTracker() {}
 
-    public static Result fetch() throws Exception {
-        Document doc = Jsoup.connect(URL_STR)
+    /** Seçili kaynaktan (PriceSource.GETIR / KUVEYT) güncel alış-satış fiyatını çeker. */
+    public static Result fetch(String source) throws Exception {
+        return PriceSource.KUVEYT.equals(source) ? fetchKuveyt() : fetchGetir();
+    }
+
+    private static Document download(String url) throws Exception {
+        return Jsoup.connect(url)
                 .userAgent(USER_AGENT)
                 .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8")
                 .header("Accept-Language", "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7")
@@ -36,6 +46,22 @@ public final class PriceTracker {
                 .header("Pragma", "no-cache")
                 .timeout(15000)
                 .get();
+    }
+
+    /** Kuveyt Türk gram gümüş (doviz.com sayfasından). Sayfa metninden okunur, sınıf adlarına bağlı değildir. */
+    private static Result fetchKuveyt() throws Exception {
+        Document doc = download(KUVEYT_URL);
+        String text = doc.body() != null ? doc.body().text() : doc.text();
+        double[] p = KuveytParser.parse(text);
+        if (p == null) throw new Exception("Kuveyt Türk gümüş fiyatı sayfada bulunamadı.");
+        double hi = Math.max(p[0], p[1]), lo = Math.min(p[0], p[1]);
+        if (hi - lo > MAX_SPREAD_TL) throw new MarketClosedException("site " + Fmt.n2(hi) + " / " + Fmt.n2(lo) + " gösteriyor");
+        if (lo <= PRICE_MIN || hi >= PRICE_MAX || hi == lo) throw new Exception("Kuveyt Türk fiyatı makul aralık dışında: " + hi + " / " + lo);
+        return new Result(hi, lo);
+    }
+
+    private static Result fetchGetir() throws Exception {
+        Document doc = download(URL_STR);
 
         // XAG/Gümüş geçen ELEMENTLERİN İÇİNDEN EN KÜÇÜĞÜNÜ (satırın kendisini) seç.
         // Eski sürüm belge sırasındaki ilk (en dıştaki) div'i alıyordu; o div tüm sayfayı kapsadığı için
@@ -154,7 +180,7 @@ public final class PriceTracker {
                 normalized = normalized.replace(".", "").replace(',', '.');
             }
             double value = Double.parseDouble(normalized);
-            if (value > 50.0 && value < 300.0 && PRICE_RANGE_PATTERN.matcher(raw.trim()).find()) {
+            if (value > PRICE_MIN && value < PRICE_MAX && PRICE_RANGE_PATTERN.matcher(raw.trim()).find()) {
                 return value;
             }
         } catch (Exception ignored) {

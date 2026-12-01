@@ -6,9 +6,6 @@ import android.graphics.Color;
 import android.os.*;
 import android.util.Log;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
@@ -44,6 +41,8 @@ public class PriceTrackingService extends Service {
     private volatile boolean running;
     private int failCount;
     private int suspectCount;
+    /** Ticks listesinin ait olduğu kaynak (null = henüz yüklenmedi). */
+    private String activeSource;
     private SharedPreferences prefs;
     private PowerManager.WakeLock wakeLock;
 
@@ -96,15 +95,11 @@ public class PriceTrackingService extends Service {
     // ------------------------------------------------------------------ ana döngü
 
     private void loop() {
-        try {
-            ticks.clear();
-            ticks.addAll(TickStore.load(this, System.currentTimeMillis()));
-        } catch (Throwable e) {
-            Log.e(TAG, "Geçmiş yüklenemedi", e);
-        }
         while (running) {
             long started = System.currentTimeMillis();
             long waitMs = 30_000L;
+            final String source = PriceSource.normalize(prefs.getString(PriceSource.PREF_KEY, PriceSource.GETIR));
+            syncSource(source, started);
             // Bu blok HİÇBİR hatada döngüyü öldürmez: hata olursa kaydedilir ve takip devam eder.
             try {
                 // Hafta sonu dahil her gün denenir; piyasanın kapalı olduğu takvimden değil FİYATTAN anlaşılır.
@@ -112,7 +107,7 @@ public class PriceTrackingService extends Service {
                 long normalMs = getPositiveLong("control_interval_sec", 60) * 1000L;
                 long activeMs = night ? Math.max(normalMs, MarketSchedule.NIGHT_POLL_MS) : normalMs; // gece seyrek kontrol
                 try {
-                    boolean ok = handlePrice(PriceTracker.fetch(), started, night);
+                    boolean ok = handlePrice(PriceTracker.fetch(source), started, night);
                     // Başarısız/şüpheli okumada daha kısa aralıkla tekrar dene (gece 1 dk, gündüz 20 sn).
                     waitMs = ok ? activeMs : Math.min(activeMs, night ? 60_000L : 20_000L);
                 } catch (PriceTracker.MarketClosedException e) {
@@ -133,6 +128,25 @@ public class PriceTrackingService extends Service {
                 Thread.currentThread().interrupt();
                 return;
             }
+        }
+    }
+
+    /**
+     * Bellekteki fiyat listesini seçili kaynakla eşler. Kaynak sonradan değiştirilmişse
+     * eski kaynağın referansları (bekleyen öneri, 1 TL çapası) temizlenir; iki kaynak karışmaz.
+     */
+    private void syncSource(String source, long now) {
+        if (source.equals(activeSource)) return;
+        boolean changed = activeSource != null;
+        ticks.clear();
+        activeSource = source; // önce işaretlenir: yükleme hata verse bile yeni kayıtlar doğru kaynakla yazılır
+        try { ticks.addAll(TickStore.load(this, now, PriceSource.code(source))); }
+        catch (Throwable e) { Log.e(TAG, "Geçmiş yüklenemedi", e); }
+        failCount = 0;
+        suspectCount = 0;
+        if (changed) {
+            prefs.edit().putBoolean("signal_pending", false).remove("level_anchor").remove("signal_mismatch_since")
+                    .putString("market_state", "OPEN").putString("market_note", "").apply();
         }
     }
 
@@ -178,7 +192,7 @@ public class PriceTrackingService extends Service {
         ticks.add(tick);
         long cutoff = now - TickStore.KEEP_MEMORY_MS;
         while (!ticks.isEmpty() && ticks.get(0).ts < cutoff) ticks.remove(0);
-        TickStore.append(this, tick);
+        TickStore.append(this, tick, PriceSource.code(activeSource));
 
         Date d = new Date(now);
         String fullTs = new SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.getDefault()).format(d);
@@ -445,11 +459,6 @@ public class PriceTrackingService extends Service {
     private void releaseWakeLock() {
         try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); }
         catch (RuntimeException ignored) { }
-    }
-
-    @Override public void onTaskRemoved(Intent rootIntent) {
-        // Ön plan servisi aktiviteden bağımsız çalışmaya devam eder.
-        super.onTaskRemoved(rootIntent);
     }
 
     @Override public void onDestroy() {
